@@ -1,0 +1,26 @@
+{
+  "name": "vg-agent-team",
+  "version": "0.1.0",
+  "description": "A small agent team (lead, planner, executor, test runner, reviewers) for Claude Code, Codex and Antigravity, installed once in ~/.agents and linked into each tool.",
+  "type": "module",
+  "bin": {
+    "vg-agent-team": "cli.mjs"
+  },
+  "files": [
+    "cli.mjs",
+    "models.json",
+    "agents/",
+    "standards/",
+    "templates/",
+    "scripts/"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drguptavivek/vg-agent-team.git"
+  },
+  "keywords": ["claude-code", "codex", "antigravity", "subagents", "agents"]
+}

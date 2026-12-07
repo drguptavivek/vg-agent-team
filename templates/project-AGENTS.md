@@ -2,7 +2,7 @@
 
 <!-- Copy this into a project's AGENTS.md. For Claude Code, add a CLAUDE.md containing
      the single line `@AGENTS.md` so both tools read the same file. The team workflow
-     itself loads globally from the agent-team install; this file only adds what is
+     itself loads globally from the vg-agent-team install; this file only adds what is
      specific to this project. Delete anything that doesn't apply. -->
 
 ## How we work here

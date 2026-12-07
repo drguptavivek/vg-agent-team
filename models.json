@@ -1,5 +1,5 @@
 {
-  "_comment": "Model tiers shared across harnesses. Edit here, then run: python3 sync/generate.py",
+  "_comment": "Model tiers per tool. The 'model' field in each agents/*.md file picks the tier; the installer maps it for Codex.",
   "tiers": {
     "opus": {
       "role": "lead, planner, reviewers, profiler",
