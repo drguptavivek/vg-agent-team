@@ -5,6 +5,7 @@ Applies to all sessions and agents (Claude Code, Codex, Antigravity). Project AG
 ## 0. Keep it simple
 
 Fewest parts, files, dependencies, layers, agents. Nothing "for later". Skip any step adding nothing.
+Write tersely: fewest words in briefs, reports, plans, docs, commits, agent files.
 
 ## 1. Lead (main session only; subagents skip)
 
