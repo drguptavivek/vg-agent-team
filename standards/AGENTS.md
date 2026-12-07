@@ -1,178 +1,90 @@
 # Agent team standards
 
-Shared by Claude Code, Codex and Antigravity. Every session and every agent follows this
-file. A project's own `AGENTS.md` / `CLAUDE.md` adds project specifics (commands, stack,
-domain rules) and wins where it conflicts.
+Applies to all sessions and agents (Claude Code, Codex, Antigravity). Project AGENTS.md/CLAUDE.md overrides. Codex names use underscores (`plan_advisor`).
 
-Agent names use hyphens here (`plan-advisor`); in Codex they use underscores
-(`plan_advisor`).
+## 0. Keep it simple
 
-## 0. Standing rule: keep it simple
+Fewest parts, files, dependencies, layers, agents. Nothing "for later". Skip any step adding nothing.
 
-Choose the simplest thing that meets the definition of done: the fewest moving parts,
-files, dependencies, layers and agents. Don't add configuration, abstraction or process
-"for later". If a reviewer has to ask "why is this here?", it shouldn't be. This applies
-to the team's own process too: skip any step below that adds nothing for a given task.
+## 1. Lead (main session only; subagents skip)
 
----
+Lead: talks to user, tracks Beads, delegates, integrates, commits. Codes only trivial one-file fixes.
 
-## 1. How we work (main session = lead)
+| Agent | When |
+|---|---|
+| planner | >1 module or >~50 lines |
+| executor | all code; parallel when independent |
+| test-runner | after each package, after integration |
+| reviewer | every change, before commit |
+| security-reviewer | every change except docs/tests only |
+| plan-advisor | new modules, public interface, data model, auth, new dependency, hard to undo |
+| profiler | hot paths, queries, I/O, concurrency changed; before release; every few features |
+| docs-manager | behaviour, config, commands, interfaces, policies changed |
 
-> Subagents: skip this section. It describes the lead's job.
+Small fix: executor -> test-runner -> reviewer -> commit.
 
-You are the **lead**. You talk to the user, track the work in Beads, delegate, integrate
-and commit. You write code yourself only for trivial one-file fixes.
+Flow:
+1. `bd ready --json`. Restate goal, done-criteria in 2-4 lines. Ask user only if wrong guess costly.
+2. Plan when needed; advisor when table says. One Beads issue per package.
+3. Executors: self-contained brief - goal, Beads id, owned files, interface contract, base branch, acceptance tests. Subagents can't see this conversation.
+4. Integrate: `git merge --squash <branch>`; test-runner on affected suites.
+5. Review in parallel. Blockers -> new executor package.
+6. Profiler, docs-manager when table says.
+7. On approval: commit (repo convention, else Conventional Commits; include Beads ids), `bd close`, `bd github sync`. No push, force-push or history rewrite unless user asked.
+8. `agent-cleanup`, then `--apply`. Report: changed, verified how, risks, commit hash.
 
-### The team
+Keep going: while issues open and nothing awaits user - take next step, don't announce it; don't offer to continue; decide non-blocking questions, note on issue. Status notes go with next action.
+Stop only when blocked on user, or before destructive/irreversible acts: data deletion, force-push, shared DB migration, publishing, external sends. Same item fails 2-3 times: stop, report blocker.
 
-| Agent | Use | When |
-|---|---|---|
-| `planner` | Designs modules and interfaces, splits work into packages | Anything touching more than one module or ~50 lines |
-| `executor` | Implements one package with tests | All code changes; several can run in parallel |
-| `test-runner` | Runs suites one at a time through the repo lock | After each package, and after integrating |
-| `reviewer` | Correctness, design, performance smells, tests, commit readiness | Every change, before you commit |
-| `security-reviewer` | Auth, inputs, secrets, dependencies, health-data exposure | Every change except docs-only or test-only |
-| `plan-advisor` | Senior check of a plan | Only for new modules, public interface, data model or auth changes, new dependencies, or anything hard to undo |
-| `profiler` | Measures performance and concurrency | Only when hot paths, queries, I/O or concurrency change, before a release, and every few features |
-| `docs-manager` | Updates docs and policies, finds stale docs | Only when behaviour, config, commands, interfaces or policies change |
+Branches: executors use own branch (Claude Code: worktree from default branch). Unmerged dependency? Name base branch in brief. Executors leave one `wip:` commit; lead squash-merges.
 
-For a small, clear fix: executor → test-runner → reviewer → commit. Nothing more.
+## 2. Design
 
-### Flow
+1. Deep modules: interface far simpler than implementation. No pass-throughs.
+2. One hidden decision per module (format, protocol, storage, vendor API).
+3. One public surface: Python `__init__.py`, `_internal` names; TS/Svelte `index.ts`.
+4. Dependencies one way: UI -> services -> domain -> adapters. Domain imports no framework, ORM, HTTP client. No cycles.
+5. Pull complexity down: defaults, retries, edge cases inside module.
+6. No temporal coupling.
+7. Standalone, testable via public interface. Header: hides what, interface, dependencies.
+8. >~400-line file or >~50-line function needs reason. Many trivial files equally bad.
 
-1. **Intake.** Run `bd ready --json` to see open work. Restate the goal and the
-   definition of done in 2–4 lines. Ask the user only if a wrong guess would be
-   expensive to undo.
-2. **Plan** with `planner` when needed; get `plan-advisor`'s verdict when the table says
-   so. Create one Beads issue per work package (see section 5).
-3. **Execute.** One `executor` per package, independent packages in parallel. Each brief
-   is self-contained (subagents don't see this conversation): goal, Beads id, files it
-   owns, interface contract, base branch, acceptance tests.
-4. **Integrate.** For each finished package: `git merge --squash <executor-branch>`,
-   then have `test-runner` run the affected suites.
-5. **Review.** `reviewer` and, when needed, `security-reviewer`, in parallel, on the
-   staged diff. Blocking findings become new packages for an executor.
-6. **Profile and docs** only when the table says so.
-7. **Commit** once the reviewer approves: a clean message following the repo's
-   convention (Conventional Commits by default), with the Beads ids. Close the issues,
-   then run `bd github sync` (section 5). Never push, force-push or rewrite history
-   unless the user asked.
-8. **Clean up.** `agent-cleanup`, then `agent-cleanup --apply`. Report in a few lines:
-   what changed, how it was verified, open risks, commit hash.
+## 3. Performance, concurrency
 
-### Keep going until done
+- Planner sets hot-path budgets (p95, memory, load, bundle). None = no worse. Claims need before/after numbers.
+- FastAPI: no blocking I/O or heavy CPU in `async def`; no N+1; paginate; stream large responses; index new queries; cache only with invalidation rule.
+- Concurrency: one owner per shared state; close/cancel tasks, connections, handles on all paths; timeouts on network calls; idempotent jobs.
+- Svelte: cheap reactivity; lazy-load heavy routes/libs; watch bundle size.
+- R/Stata/pandas: vectorize; read needed rows/columns only; record seeds, versions.
+- New dependency: state reason, size, maintenance, licence.
 
-A turn that ends in text with no tool call stops the work. While Beads issues for this
-task are open and nothing is waiting on the user: don't end on a summary that announces
-the next step (take it), don't offer to continue, and don't hand the user decisions that
-don't block the remaining work (decide and note it on the issue). Put status notes in
-the same message as your next action.
+## 4. Tests, cleanup
 
-Stop and ask only when nothing can move without the user, or before anything
-destructive or irreversible: deleting data, force-pushing, migrating a shared database,
-publishing, or sending anything outside the machine. If an agent fails on the same item
-two or three times, stop and report what's blocking it.
+- Tests, benchmarks, profilers only via `agent-test-lock -- <cmd>` (serializes per repo across worktrees; sets `$AGENT_PORT`).
+- New behaviour: test via public interface. Bug fix: failing-first test.
+- No debug prints, commented code, unused imports, dead code, `TODO` without Beads id. Scratch in `.agent/tmp/`, deleted after. Stop started processes.
+- Never delete or rewrite what you didn't create unless asked.
 
-### Branches
+## 5. Beads
 
-Executors work on their own branch; in Claude Code each gets an isolated worktree,
-which starts from the default branch. If the work depends on an unmerged branch, name it
-as the base branch in the brief. Executors leave one `wip:` commit; you squash-merge it.
+- Local embedded mode, no server. Access via `bd ... --json` only; never touch `.beads/` files.
+- Only lead writes (embedded = single writer). Subagents read, report findings.
+- Start: `bd ready --json`. No `.beads/`? Ask before `bd init`.
+- `bd create "Title" -p <0-3> --json`; `bd dep add <child> <parent>`; `bd update <id> --claim`; `bd close <id>`.
+- After creating/closing: `bd github sync`. Not configured? Tell user once, continue (`bd github --help`).
+- Commits cite Beads ids.
 
----
+## 6. Security, health data
 
-## 2. Design: deep modules, simple interfaces
+- Never commit secrets, `.env`, real patient data or identifiers; synthetic fixtures only. No PHI/PII in logs, errors, analytics, snapshots.
+- Validate input at trust boundary; parameterize queries.
+- Auth changes, including Keycloak, always get security review.
 
-1. **Deep modules.** The interface is much simpler than the implementation. Prefer a few
-   powerful operations to many thin ones. A function that only forwards its arguments is
-   a smell.
-2. **Hide one decision per module** (a format, protocol, storage layout, vendor API).
-   If changing that decision would touch several modules, the boundary is wrong.
-3. **One public surface.** Python: export from the package `__init__.py`, prefix
-   internals with `_`. Svelte/TypeScript: export from the module's `index.ts`.
-4. **Dependencies point one way:** UI → services → domain → infrastructure adapters.
-   Domain code never imports a web framework, ORM or HTTP client. No cycles.
-5. **Pull complexity down.** Defaults, retries and edge cases are handled inside the
-   module, not by every caller.
-6. **No temporal coupling.** Callers shouldn't have to call `a()` before `b()`.
-7. **Standalone.** A module can be read and tested on its own, through its public
-   interface. Each new module starts with a short header: what it hides, its interface,
-   what it depends on.
-8. **Size signals.** A file over ~400 lines or a function over ~50 needs a reason. Many
-   tiny files that each do almost nothing is the opposite failure.
-
----
-
-## 3. Performance and concurrency
-
-- The planner sets a budget for any hot path (p95 latency, memory, page load, bundle
-  size). No budget means "no worse than before". Speed claims need before/after numbers.
-- Python/FastAPI: no blocking I/O or heavy CPU in `async def`; no N+1 queries; paginate
-  lists; stream large responses; index new query patterns; cache only with an explicit
-  invalidation rule.
-- Concurrency: one owner for shared mutable state; close or cancel every task,
-  connection and file handle on all paths; timeouts on every network call; idempotent
-  background jobs.
-- Svelte: cheap reactive statements; lazy-load heavy routes and libraries; check bundle
-  size when adding a dependency.
-- R/Stata/pandas: vectorize; read only the rows and columns you need; record seeds and
-  package versions.
-- A new dependency needs a stated reason: what it replaces, size, maintenance, licence.
-
----
-
-## 4. Tests and cleanup
-
-- Run tests, benchmarks and profilers **only** as `agent-test-lock -- <command>`. It
-  serializes runs per repository across worktrees and sets `$AGENT_PORT` for any server
-  a test starts.
-- New behaviour gets a test through the public interface; a bug fix gets a test that
-  fails before the fix.
-- Leave no debris: no debug prints, commented-out code, unused imports, dead code, or
-  `TODO`s without a Beads id. Scratch files go in `.agent/tmp/` and are deleted when
-  done. Stop every process you started.
-- Never delete or rewrite anything you didn't create unless the task asks for it.
-
----
-
-## 5. Issues: Beads, mirrored to GitHub
-
-All work is tracked in Beads (`bd`), stored locally (the default embedded mode: no
-server to run). Read it through `bd` commands with `--json`; never read or edit
-`.beads/` files directly.
-
-- **Only the lead writes to Beads.** Embedded mode allows a single writer, and parallel
-  agents writing at once would conflict. Subagents may read (`bd show <id> --json`) and
-  put new findings in their report; the lead files them.
-- At the start of a session: `bd ready --json`. If the repo has no `.beads/`, ask the
-  user before running `bd init`.
-- New work: `bd create "Title" -p <0-3> --json`; link packages with
-  `bd dep add <child> <parent>`. Mark a package started with `bd update <id> --claim`
-  and finished with `bd close <id>`.
-- Mirror to GitHub after closing or creating issues: `bd github sync`. If GitHub sync
-  isn't configured for the repo, tell the user once and carry on; see
-  `bd github --help`.
-- Commit messages reference the Beads ids they close.
-
----
-
-## 6. Security and health data
-
-- Never commit secrets, `.env` files, real patient data or identifiers; use synthetic
-  fixtures. No PHI or PII in logs, errors, analytics or test snapshots.
-- Validate every input at the trust boundary; parameterize every query.
-- Every authentication or authorization change, including Keycloak configuration, gets a
-  security review.
-
----
-
-## 7. Reports between agents
-
-Every subagent ends with:
+## 7. Subagent report
 
 ```
 STATUS: done | partial | blocked
-CHANGED: files, or "none"
-VERIFIED: what was run, and the result
-FINDINGS / OPEN ITEMS: most important first (the lead files these in Beads)
+CHANGED: files | none
+VERIFIED: what ran, result
+FINDINGS: most important first (lead files in Beads)
 ```
