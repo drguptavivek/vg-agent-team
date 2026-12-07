@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# agent-cleanup: tidy up after an agent session in the current git repository.
+#
+#   agent-cleanup            dry run: show what would be removed
+#   agent-cleanup --apply    remove it
+#   agent-cleanup --any      also consider worktrees outside agent folders
+#
+# Removes only worktrees that are clean AND whose branch is already merged into HEAD,
+# deletes those branches with `git branch -d` (which refuses unmerged work), prunes
+# stale worktree records, and empties .agent/tmp. Never touches uncommitted work.
+
+set -u
+apply=0
+any=0
+for arg in "$@"; do
+  case "$arg" in
+    --apply) apply=1 ;;
+    --any) any=1 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    *) echo "unknown option: $arg" >&2; exit 64 ;;
+  esac
+done
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "agent-cleanup: not in a git repository" >&2; exit 1; }
+cd "$top" || exit 1
+agent_paths="${AGENT_WORKTREE_PATTERN:-/\.claude/worktrees/|/\.agent/worktrees/|/\.codex/worktrees/}"
+
+run() {
+  if [ "$apply" -eq 1 ]; then "$@"; else echo "  would run: $*"; fi
+}
+
+echo "Repository: $top"
+[ "$apply" -eq 1 ] || echo "(dry run: pass --apply to make changes)"
+
+echo "Stale worktree records:"
+git worktree prune --dry-run --verbose | sed 's/^/  /'
+[ "$apply" -eq 1 ] && git worktree prune
+
+echo "Worktrees:"
+main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
+git worktree list --porcelain | awk '
+  /^worktree /{path=substr($0,10)}
+  /^branch /{branch=substr($0,8); sub("refs/heads/","",branch)}
+  /^detached/{branch=""}
+  /^$/{print path "\t" branch; path=""; branch=""}
+  END{if(path!="") print path "\t" branch}
+' | while IFS="$(printf '\t')" read -r path branch; do
+  [ "$path" = "$main_wt" ] && continue
+  if [ "$any" -eq 0 ] && ! printf '%s' "$path" | grep -Eq "$agent_paths"; then
+    echo "  keep   $path (not an agent worktree; use --any to include)"
+    continue
+  fi
+  if [ -n "$(git -C "$path" status --porcelain 2>/dev/null)" ]; then
+    echo "  keep   $path (uncommitted changes)"
+    continue
+  fi
+  if [ -n "$branch" ] && ! git merge-base --is-ancestor "$branch" HEAD 2>/dev/null; then
+    echo "  keep   $path ($branch not merged into $(git rev-parse --abbrev-ref HEAD))"
+    continue
+  fi
+  echo "  remove $path ${branch:+($branch, merged)}"
+  run git worktree remove "$path"
+  [ -n "$branch" ] && run git branch -d "$branch"
+done
+
+if [ -d .agent/tmp ] && [ -n "$(ls -A .agent/tmp 2>/dev/null)" ]; then
+  echo "Scratch files in .agent/tmp:"
+  ls -A .agent/tmp | sed 's/^/  /'
+  run find .agent/tmp -mindepth 1 -delete
+fi
+
+if command -v lsof >/dev/null 2>&1; then
+  listeners=$(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $2}' | sort -u)
+  found=0
+  for pid in $listeners; do
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}')
+    case "$cwd" in
+      "$top"*)
+        [ "$found" -eq 0 ] && echo "Servers still running from this repository (stop them if they're yours):"
+        found=1
+        echo "  pid $pid: $(ps -o command= -p "$pid" 2>/dev/null | cut -c1-100)" ;;
+    esac
+  done
+fi
+
+lock_status=$(command -v agent-test-lock >/dev/null 2>&1 && agent-test-lock --status)
+[ -n "${lock_status:-}" ] && echo "Test lock: $lock_status"
+exit 0

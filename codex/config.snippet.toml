@@ -1,0 +1,5 @@
+# Add to ~/.codex/config.toml (install.sh does this if there is no [agents] table yet).
+# max_depth 1: only the lead spawns agents; agents don't spawn their own.
+[agents]
+max_threads = 6
+max_depth = 1

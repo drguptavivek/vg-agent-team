@@ -1,0 +1,40 @@
+{
+  "_comment": "Model tiers shared across harnesses. Edit here, then run: python3 sync/generate.py",
+  "tiers": {
+    "opus": {
+      "role": "lead, planner, reviewers, profiler",
+      "codex_model": "gpt-6.2-sol",
+      "codex_effort": null,
+      "antigravity": "Gemini 4 Neon (Carbon if Neon isn't offered on your plan)"
+    },
+    "fable": {
+      "role": "senior advisor",
+      "codex_model": "gpt-6.2-astra",
+      "codex_effort": null,
+      "antigravity": "Gemini 4 Carbon"
+    },
+    "sonnet": {
+      "role": "executor, test runner, docs",
+      "codex_model": "gpt-6-luna",
+      "codex_effort": "high",
+      "antigravity": "Gemini 4 Hydrogen"
+    },
+    "haiku": {
+      "role": "cheap mechanical work",
+      "codex_model": "gpt-6-luna",
+      "codex_effort": "medium",
+      "antigravity": "Gemini 4 Hydrogen"
+    }
+  },
+  "effort_map": {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh"
+  },
+  "codex_agents": {
+    "max_threads": 6,
+    "max_depth": 1
+  }
+}

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# agent-guard-tests: Claude Code PreToolUse hook for Bash. Blocks test, benchmark and
+# profiling commands that are not wrapped in agent-test-lock, and tells the agent how
+# to rerun them. Reads the hook's JSON from stdin; exit 2 blocks the call.
+
+input=$(cat)
+command=$(printf '%s' "$input" | python3 -c 'import json,sys
+try:
+    print(json.load(sys.stdin).get("tool_input", {}).get("command", ""))
+except Exception:
+    pass' 2>/dev/null)
+
+[ -z "$command" ] && exit 0
+case "$command" in *agent-test-lock*) exit 0 ;; esac
+
+# Match only in command position: start of the line or after ; & | (, optionally
+# behind env assignments and runners such as `uv run`, `npx` or `time`. That keeps
+# `grep pytest ...` and `cat jest.config.js` from being blocked.
+sp='[[:space:]]'
+start="(^|[;&|(])$sp*"
+envs="([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$sp+)*"
+runner="((time|uv$sp+run|poetry$sp+run|pipenv$sp+run|pdm$sp+run|hatch$sp+run|npx|bunx|pnpm$sp+exec|nice)$sp+)*"
+tests="(pytest|py\.test|tox|nox|vitest|jest|mocha|playwright$sp+test|cypress$sp+run|go$sp+test|cargo$sp+(test|bench)|make$sp+(test|check|bench)|(npm|pnpm|yarn|bun)$sp+(run$sp+)?(test|bench|e2e)[^[:space:]]*|python3?$sp+-m$sp+(pytest|unittest)|py-spy|scalene|memray|locust|Rscript$sp.*(test|testthat))"
+pattern="$start$envs$runner$tests($sp|$|[;&|()'\"./])"
+
+if printf '%s' "$command" | grep -Eq "$pattern"; then
+  echo "Blocked: run tests, benchmarks and profilers through the repo lock so parallel agents don't collide. Rerun as: agent-test-lock -- $command" >&2
+  exit 2
+fi
+exit 0

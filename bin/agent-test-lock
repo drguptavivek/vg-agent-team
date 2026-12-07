@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# agent-test-lock: run a test, benchmark or profiling command while holding a lock
+# shared by every worktree of the same git repository, so parallel agents never run
+# suites at the same time and never collide on ports, databases or caches.
+#
+#   agent-test-lock [--timeout SECONDS] -- <command> [args...]
+#   agent-test-lock --status
+#
+# Exports AGENT_PORT (a free port, stable per repository) for servers the tests start.
+# Portable: bash 3.2 (stock macOS) and Linux; uses mkdir as the lock primitive.
+
+set -u
+
+timeout=1800
+status_only=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --timeout) timeout="$2"; shift 2 ;;
+    --status) status_only=1; shift ;;
+    --) shift; break ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) break ;;
+  esac
+done
+
+if common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  :
+elif common_dir=$(git rev-parse --git-common-dir 2>/dev/null); then
+  common_dir=$(cd "$common_dir" && pwd)
+else
+  common_dir=$(pwd)   # not a git repo: lock per directory
+fi
+
+key=$(printf '%s' "$common_dir" | cksum | awk '{print $1}')
+lock_root="${TMPDIR:-/tmp}"
+lock_root="${lock_root%/}/agent-test-locks"
+lock_dir="$lock_root/$key.lock"
+mkdir -p "$lock_root"
+
+holder() { cat "$lock_dir/owner" 2>/dev/null; }
+
+if [ "$status_only" -eq 1 ]; then
+  if [ -d "$lock_dir" ]; then echo "locked: $(holder)"; else echo "free ($common_dir)"; fi
+  exit 0
+fi
+
+if [ $# -eq 0 ]; then
+  echo "usage: agent-test-lock [--timeout SECONDS] -- <command> [args...]" >&2
+  exit 64
+fi
+
+acquired=0
+release() {
+  if [ "$acquired" -eq 1 ]; then rm -rf "$lock_dir"; acquired=0; fi
+}
+trap release EXIT
+trap 'release; exit 130' INT
+trap 'release; exit 143' TERM
+
+waited=0
+announced=0
+while ! mkdir "$lock_dir" 2>/dev/null; do
+  pid=$(awk '{print $1}' "$lock_dir/owner" 2>/dev/null)
+  if [ -n "${pid:-}" ] && ! kill -0 "$pid" 2>/dev/null; then
+    echo "agent-test-lock: removing stale lock from dead process $pid" >&2
+    rm -rf "$lock_dir"
+    continue
+  fi
+  if [ -z "${pid:-}" ] && [ "$waited" -ge 10 ]; then
+    rm -rf "$lock_dir"   # owner file never written; holder died while acquiring
+    continue
+  fi
+  if [ "$announced" -eq 0 ]; then
+    echo "agent-test-lock: waiting for $(holder)" >&2
+    announced=1
+  fi
+  if [ "$waited" -ge "$timeout" ]; then
+    echo "agent-test-lock: timed out after ${timeout}s waiting for $(holder)" >&2
+    exit 75
+  fi
+  sleep 1
+  waited=$((waited + 1))
+done
+acquired=1
+printf '%s %s in %s since %s\n' "$$" "$*" "$(pwd)" "$(date '+%H:%M:%S')" > "$lock_dir/owner"
+
+port_free() {
+  if command -v lsof >/dev/null 2>&1; then
+    ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  elif command -v ss >/dev/null 2>&1; then
+    ! ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN
+  else
+    return 0
+  fi
+}
+port=$((20000 + key % 20000))
+tries=0
+while ! port_free "$port" && [ "$tries" -lt 50 ]; do
+  port=$((port + 1)); tries=$((tries + 1))
+done
+export AGENT_PORT="$port"
+
+"$@"
+code=$?
+release
+exit "$code"
